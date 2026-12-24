@@ -1,6 +1,7 @@
 // Ash Harbor: boot, input, the one animation loop and all Canvas 2D painting.
-// State is split into world geometry (world.js), the warden and skiff (hero.js),
-// movement and camera (travel.js), the beacon task and dawn (task.js), and sound (audio.js).
+// State is split into world geometry (world.js), warden/skiff (hero.js),
+// movement/camera (travel.js), beacon task/dawn (task.js), relics discovery (discovery.js),
+// sound (audio.js), and painting split across scenery/chart/hud (to be extracted).
 // ?shot=cover|map|boat|task stages a fixed, ready frame for the screenshots.
 
 import {
@@ -37,6 +38,14 @@ import {
   resetTask,
 } from './task.js';
 import {
+  createDiscoveryState,
+  resetDiscovery,
+  nearestCollectible,
+  tryCollect,
+  discoveryFraction,
+  getItemBob,
+} from './discovery.js';
+import {
   unlockAudio,
   sfxBeacon,
   sfxSplash,
@@ -52,6 +61,7 @@ const shotName = params.get('shot') || '';
 
 const travel = createTravelState();
 const task = createTaskState();
+const discovery = createDiscoveryState();
 const ui = {
   time: 0,
   mapOpen: false,
@@ -142,22 +152,23 @@ const FOG = buildFog();
 function applyShot(name) {
   if (name === 'cover') {
     travel.mode = 'foot';
-    travel.x = 618;
-    travel.y = 664;
-    travel.facing = -0.68;
-    travel.walkPhase = 0.5;
+    travel.x = 685;
+    travel.y = 615;
+    travel.facing = -0.95;
+    travel.walkPhase = 0.6;
     travel.moving = false;
-    travel.boat.x = DOCKS[0].water.x;
-    travel.boat.y = DOCKS[0].water.y;
-    travel.boat.angle = DOCKS[0].angle;
+    travel.boat.x = 780;
+    travel.boat.y = 555;
+    travel.boat.angle = -0.55;
     travel.boat.wake.length = 0;
-    travel.camera.x = 190;
-    travel.camera.y = 128;
-    travel.camera.zoom = 1.07;
+    travel.camera.x = 310;
+    travel.camera.y = 195;
+    travel.camera.zoom = 0.89;
     travel.cameraReady = true;
     task.lit = [true, false, false];
     task.count = 1;
-    task.elapsed = 74;
+    task.elapsed = 52;
+    discovery.collected = new Set([0]);
     ui.mapOpen = false;
   } else if (name === 'map') {
     travel.mode = 'foot';
@@ -175,6 +186,7 @@ function applyShot(name) {
     task.lit = [true, false, false];
     task.count = 1;
     task.elapsed = 96;
+    discovery.collected = new Set([0, 4]);
     ui.mapOpen = true;
   } else if (name === 'boat') {
     travel.mode = 'boat';
@@ -190,6 +202,7 @@ function applyShot(name) {
     task.lit = [true, false, false];
     task.count = 1;
     task.elapsed = 138;
+    discovery.collected = new Set([2]);
     ui.mapOpen = false;
   } else if (name === 'task') {
     travel.mode = 'foot';
@@ -212,6 +225,7 @@ function applyShot(name) {
     task.litFlash = 2;
     task.litFlashTime = 0.88;
     task.completeAt = 1.2;
+    discovery.collected = new Set([0, 1, 2, 3, 4]);
     ui.mapOpen = false;
   }
 }
@@ -219,6 +233,7 @@ function applyShot(name) {
 function resetGame() {
   resetTravel(travel);
   resetTask(task);
+  resetDiscovery(discovery);
   ui.mapOpen = false;
   ui.time = 0;
   ui.toast = '';
@@ -262,24 +277,40 @@ window.addEventListener('keydown', (e) => {
   }
   if (ui.mapOpen || task.complete) return;
 
-  if (k === 'e' && travel.mode === 'foot') {
-    const beacon = nearestBeacon(travel.x, travel.y);
-    if (beacon && !task.lit[beacon.index]) {
-      const result = lightBeacon(task, beacon.index);
-      if (result.lit) {
-        ui.toast = `${beacon.name} lit`;
+  if (k === 'e') {
+    // Collect relic first (works on foot or boat), then beacon if on foot.
+    const posX = travel.mode === 'boat' ? travel.boat.x : travel.x;
+    const posY = travel.mode === 'boat' ? travel.boat.y : travel.y;
+    const relic = nearestCollectible(discovery, posX, posY);
+    if (relic) {
+      const item = tryCollect(discovery, posX, posY);
+      if (item) {
+        ui.toast = `Recovered ${item.label.toLowerCase()}`;
         ui.toastTime = 2.2;
-        sfxBeacon(result.complete);
-        if (result.complete) {
-          sfxWin();
-          statusEl.textContent = `Harbor open! All three beacons are lit in ${formatTime(task.elapsed)}.`;
-        } else {
-          statusEl.textContent = `Beacon lit. ${task.count} of 3 beacons burning.`;
-        }
+        sfxBeacon(false);
+        statusEl.textContent = `Discovery! ${discoveryFraction(discovery)} relics found.`;
+        return;
       }
-    } else if (beacon && task.lit[beacon.index]) {
-      ui.toast = `${beacon.name} is already burning`;
-      ui.toastTime = 1.4;
+    }
+    if (travel.mode === 'foot') {
+      const beacon = nearestBeacon(travel.x, travel.y);
+      if (beacon && !task.lit[beacon.index]) {
+        const result = lightBeacon(task, beacon.index);
+        if (result.lit) {
+          ui.toast = `${beacon.name} lit`;
+          ui.toastTime = 2.2;
+          sfxBeacon(result.complete);
+          if (result.complete) {
+            sfxWin();
+            statusEl.textContent = `Harbor open! All three beacons are lit in ${formatTime(task.elapsed)}.`;
+          } else {
+            statusEl.textContent = `Beacon lit. ${task.count} of 3 beacons burning.`;
+          }
+        }
+      } else if (beacon && task.lit[beacon.index]) {
+        ui.toast = `${beacon.name} is already burning`;
+        ui.toastTime = 1.4;
+      }
     }
     return;
   }
@@ -1411,9 +1442,9 @@ function drawHarborProps(time) {
   for (const beacon of BEACONS) drawBeacon(beacon, time);
 
   // Landmark name plates.
-  drawWorldLabel(500, 778, 'Lamp Quay');
+  drawWorldLabel(495, 735, 'Lamp Quay');
   drawWorldLabel(950, 334, 'Broken Bell Tower');
-  drawWorldLabel(1430, 852, 'Kelp Market');
+  drawWorldLabel(1435, 810, 'Kelp Market');
   drawWorldLabel(1510, 750, 'Tide Gate');
 
   // Tiny beacon plates.
@@ -1454,7 +1485,7 @@ function drawTaskHud() {
   const x = 24;
   const y = 18;
   const w = 344;
-  const h = 108;
+  const h = 126;
   ctx.save();
   ctx.fillStyle = 'rgba(5, 16, 23, 0.86)';
   ctx.beginPath();
@@ -1522,6 +1553,11 @@ function drawTaskHud() {
   ctx.fillStyle = 'rgba(220, 230, 224, 0.72)';
   ctx.font = '600 14px "DejaVu Sans", sans-serif';
   ctx.fillText(`Time ${formatTime(task.elapsed)}`, x + w - 18, y + 88);
+
+  // Discovery counter (rewards route choice and exploration).
+  ctx.fillStyle = 'rgba(165, 235, 205, 0.88)';
+  ctx.font = '600 13px "DejaVu Sans", sans-serif';
+  ctx.fillText(`Relics ${discoveryFraction(discovery)}`, x + w - 18, y + 109);
   ctx.restore();
 }
 
@@ -1613,6 +1649,17 @@ function drawMinimap() {
     ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  }
+
+  // Relic markers on minimap (encourages discovery of side routes).
+  for (const item of discovery.items) {
+    if (discovery.collected.has(item.id)) continue;
+    const p = worldToMini(item.x, item.y);
+    const pulse = 0.7 + 0.3 * Math.sin(ui.time * 5.5 + item.id * 1.3);
+    ctx.fillStyle = '#ffebaf';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.6 * pulse, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Boat marker always on the chart.
@@ -1847,6 +1894,30 @@ function drawChartPanel() {
     ctx.fill();
     ctx.fillStyle = '#f6ead1';
     ctx.fillText(label, ctx.textAlign === 'right' ? lx : ctx.textAlign === 'center' ? lx : lx, ly + 1);
+  }
+
+  // Relics on chart (uncollected glows reward map reading and route planning).
+  for (const item of discovery.items) {
+    if (discovery.collected.has(item.id)) continue;
+    const q = toMap(item.x, item.y);
+    const pulse = 0.6 + 0.4 * Math.sin(ui.time * 4 + item.id);
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    const g2 = ctx.createRadialGradient(q.x, q.y - 2, 2, q.x, q.y + 6, 19);
+    g2.addColorStop(0, '#ffeb9e');
+    g2.addColorStop(1, 'transparent');
+    ctx.fillStyle = g2;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, 17 * pulse * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffe9b4';
+    ctx.strokeStyle = '#2c2a22';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Boat marker.
@@ -2094,6 +2165,65 @@ function drawToast() {
   ctx.restore();
 }
 
+function drawCollectibles(ctx, discovery, time) {
+  ctx.save();
+  for (const item of discovery.items) {
+    if (discovery.collected.has(item.id)) continue;
+    const bob = getItemBob(item, time);
+    const lx = item.x;
+    const ly = item.y + bob * 0.6;
+    // Soft glow halo (lantern warm, charm cool).
+    ctx.globalCompositeOperation = 'lighter';
+    const glowColor = item.type === 'lantern' ? 'rgba(255, 225, 120, 0.85)' : 'rgba(160, 245, 215, 0.7)';
+    const g = ctx.createRadialGradient(lx, ly - 6, 4, lx + 2, ly + 8, 34);
+    g.addColorStop(0, glowColor);
+    g.addColorStop(0.6, 'rgba(255, 245, 190, 0.15)');
+    g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(lx, ly + 4, 29, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Body.
+    ctx.fillStyle = item.type === 'lantern' ? '#ffe9a8' : item.type === 'charm' ? '#b8e6d4' : '#e8d9b0';
+    ctx.strokeStyle = '#2c2a22';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    if (item.type === 'lantern' || item.type === 'note') {
+      ctx.roundRect(lx - 6.5, ly - 13, 13, 18, 2.5);
+    } else {
+      ctx.arc(lx, ly - 3, 9, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+    // Inner detail.
+    if (item.type === 'lantern') {
+      ctx.fillStyle = '#fff7d0';
+      ctx.beginPath();
+      ctx.arc(lx, ly - 17, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Wick.
+      ctx.strokeStyle = '#3a2a1a';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly - 20);
+      ctx.lineTo(lx, ly - 13);
+      ctx.stroke();
+    } else if (item.type === 'note') {
+      ctx.fillStyle = '#2c2115';
+      ctx.font = '900 10px "DejaVu Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✉', lx, ly - 3);
+    } else {
+      ctx.fillStyle = '#2a4a3b';
+      ctx.beginPath();
+      ctx.arc(lx, ly - 3, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 function drawWinBanner() {
   if (!task.complete) return;
   const bx = 380;
@@ -2213,6 +2343,7 @@ function drawScene() {
   ctx.restore();
 
   drawHarborProps(time);
+  drawCollectibles(ctx, discovery, time);
   drawSkiff(ctx, travel.boat, time, true);
 
   if (travel.mode === 'foot') {
