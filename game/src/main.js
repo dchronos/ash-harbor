@@ -161,9 +161,9 @@ function applyShot(name) {
     travel.boat.y = 555;
     travel.boat.angle = -0.55;
     travel.boat.wake.length = 0;
-    travel.camera.x = 310;
-    travel.camera.y = 195;
-    travel.camera.zoom = 0.89;
+    travel.camera.x = 255;
+    travel.camera.y = 180;
+    travel.camera.zoom = 0.92;
     travel.cameraReady = true;
     task.lit = [true, false, false];
     task.count = 1;
@@ -195,9 +195,9 @@ function applyShot(name) {
     travel.boat.angle = -0.96;
     travel.boat.moving = true;
     seedBoatWake(travel.boat);
-    travel.camera.x = 186;
-    travel.camera.y = 168;
-    travel.camera.zoom = 1;
+    travel.camera.x = 245;
+    travel.camera.y = 185;
+    travel.camera.zoom = 0.95;
     travel.cameraReady = true;
     task.lit = [true, false, false];
     task.count = 1;
@@ -213,8 +213,8 @@ function applyShot(name) {
     travel.boat.x = DOCKS[0].water.x;
     travel.boat.y = DOCKS[0].water.y;
     travel.boat.angle = DOCKS[0].angle;
-    travel.camera.x = 520;
-    travel.camera.y = 380;
+    travel.camera.x = 365;
+    travel.camera.y = 355;
     travel.camera.zoom = 1;
     travel.cameraReady = true;
     task.lit = [true, true, true];
@@ -1411,6 +1411,10 @@ function drawBeacon(beacon, time) {
 }
 
 function drawWorldLabel(x, y, text, opts = {}) {
+  const cam = travel.camera;
+  const zoom = cam.zoom || 1;
+  const sx = (x - cam.x) * zoom;
+  const sy = (y - cam.y) * zoom;
   const font = opts.font || '700 17px "DejaVu Sans", "Trebuchet MS", sans-serif';
   ctx.save();
   ctx.font = font;
@@ -1418,6 +1422,13 @@ function drawWorldLabel(x, y, text, opts = {}) {
   const padX = opts.padX ?? 13;
   const h = opts.h ?? 28;
   const w = textW + padX * 2;
+  // small supporting label-clamp logic: draw only if full pill fits viewport margin (no edge clips, no HUD overlap)
+  const margin = 26;
+  const bottomClear = 118;
+  if (!ui.mapOpen && (sx - w / 2 < margin || sx + w / 2 > WORLD.viewW - margin || sy - h / 2 < margin || sy + h / 2 > WORLD.viewH - bottomClear)) {
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = opts.bg || 'rgba(5, 14, 18, 0.82)';
   ctx.beginPath();
   ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2);
